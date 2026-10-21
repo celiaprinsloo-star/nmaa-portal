@@ -360,6 +360,8 @@ export default function SchoolEventsClient() {
                   <span className="event-mini-card"><strong>{eventItem.venue || "No venue"}</strong><small>Venue</small></span>
                   <span className="event-mini-card"><strong>{eventItem.provinces?.name ?? "National"}</strong><small>Province</small></span>
                   <span className="event-mini-card"><strong>{attendeeCount}</strong><small>Your attendees</small></span>
+                  <span className="event-mini-card"><strong>{eventItem.fee_per_attendee == null ? "Not set" : new Intl.NumberFormat("en-ZA", { style: "currency", currency: "ZAR" }).format(eventItem.fee_per_attendee)}</strong><small>Fee per attendee</small></span>
+                  <span className="event-mini-card"><strong>{eventItem.fee_per_attendee == null ? "Fee not set" : new Intl.NumberFormat("en-ZA", { style: "currency", currency: "ZAR" }).format((bookingsByEvent[eventItem.id] ?? []).filter((booking) => !["cancelled", "rejected"].includes(booking.status)).length * eventItem.fee_per_attendee)}</strong><small>Your school total fee</small></span>
                 </div>
                 <button className="secondary-button compact" onClick={() => selectEvent(eventItem.id)} type="button">
                   Add attendee to this event

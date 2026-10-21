@@ -8,6 +8,8 @@ import { createSupabaseBrowserClient } from "@/lib/supabaseClient";
 import type { Event as PortalEvent, EventBooking, Province, School } from "@/lib/types";
 
 type SchoolOption = Pick<School, "id" | "province_id" | "name">;
+type SchoolTotal = { event_id: string; school_id: string | null; attendee_count: number; billable_count: number };
+const money = (amount: number) => new Intl.NumberFormat("en-ZA", { style: "currency", currency: "ZAR" }).format(amount);
 
 const emptyEvent = {
   title: "",
@@ -18,6 +20,7 @@ const emptyEvent = {
   starts_at: "",
   ends_at: "",
   capacity: "",
+  fee_per_attendee: "",
   status: "open",
   description: "",
 };
@@ -46,9 +49,10 @@ export default function EventsAdminClient() {
   const [bookings, setBookings] = useState<EventBooking[]>([]);
   const [provinces, setProvinces] = useState<Province[]>([]);
   const [schools, setSchools] = useState<SchoolOption[]>([]);
+  const [schoolTotals, setSchoolTotals] = useState<SchoolTotal[]>([]);
   const [form, setForm] = useState(emptyEvent);
   const [editingId, setEditingId] = useState("");
-  const [attendeeFilters, setAttendeeFilters] = useState({ search: "", school_id: "", type: "" });
+  const [attendeeFilters, setAttendeeFilters] = useState({ search: "", school_id: "", type: "", event_id: "" });
   const [bookingsPagination, setBookingsPagination] = useState({ page: 1, page_size: 25, total: 0, has_more: false });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -60,13 +64,14 @@ export default function EventsAdminClient() {
     }, {});
   }, [bookings]);
 
-  async function loadEvents(activeToken: string, page = 1, appendBookings = false) {
+  async function loadEvents(activeToken: string, page = 1, appendBookings = false, filters = attendeeFilters) {
     const query = new URLSearchParams();
     query.set("page", String(page));
     query.set("page_size", "25");
-    if (attendeeFilters.search) query.set("attendee_search", attendeeFilters.search);
-    if (attendeeFilters.school_id) query.set("attendee_school_id", attendeeFilters.school_id);
-    if (attendeeFilters.type) query.set("attendee_type", attendeeFilters.type);
+    if (filters.search) query.set("attendee_search", filters.search);
+    if (filters.school_id) query.set("attendee_school_id", filters.school_id);
+    if (filters.type) query.set("attendee_type", filters.type);
+    if (filters.event_id) query.set("attendee_event_id", filters.event_id);
     const response = await fetch(`/api/admin/events?${query.toString()}`, {
       headers: { Authorization: `Bearer ${activeToken}` },
     });
@@ -82,6 +87,7 @@ export default function EventsAdminClient() {
     setBookingsPagination(payload.bookings_pagination ?? { page, page_size: 25, total: payload.bookings?.length ?? 0, has_more: false });
     setProvinces(payload.provinces ?? []);
     setSchools(payload.schools ?? []);
+    setSchoolTotals(payload.school_totals ?? []);
     setError("");
   }
 
@@ -129,6 +135,7 @@ export default function EventsAdminClient() {
       starts_at: toDateTimeLocal(eventItem.starts_at),
       ends_at: toDateTimeLocal(eventItem.ends_at),
       capacity: eventItem.capacity?.toString() ?? "",
+      fee_per_attendee: eventItem.fee_per_attendee?.toString() ?? "",
       status: eventItem.status,
       description: eventItem.description ?? "",
     });
@@ -248,6 +255,10 @@ export default function EventsAdminClient() {
             <input min="0" type="number" value={form.capacity} onChange={(event) => updateField("capacity", event.target.value)} />
           </label>
           <label>
+            Fee per attendee (R)
+            <input min="0" step="0.01" type="number" placeholder="Not set" value={form.fee_per_attendee} onChange={(event) => updateField("fee_per_attendee", event.target.value)} />
+          </label>
+          <label>
             Status
             <select value={form.status} onChange={(event) => updateField("status", event.target.value)}>
               {eventStatuses.map((status) => (
@@ -281,7 +292,7 @@ export default function EventsAdminClient() {
               <span>Visible to schools</span>
             </article>
             <article>
-              <strong>{bookings.length}</strong>
+              <strong>{schoolTotals.reduce((total, school) => total + Number(school.attendee_count), 0)}</strong>
               <span>Attendees added</span>
             </article>
           </div>
@@ -311,7 +322,8 @@ export default function EventsAdminClient() {
                   <span className="event-mini-card"><strong>{eventItem.venue || "No venue"}</strong><small>Venue</small></span>
                   <span className="event-mini-card"><strong>{eventItem.provinces?.name ?? "National"}</strong><small>Province</small></span>
                   <span className="event-mini-card"><strong>{eventItem.schools?.name ?? "All schools"}</strong><small>School</small></span>
-                  <span className="event-mini-card"><strong>{eventBookings.length}</strong><small>Attendees</small></span>
+                  <span className="event-mini-card"><strong>{eventItem.booking_count ?? eventBookings.length}</strong><small>Attendees</small></span>
+                  <span className="event-mini-card"><strong>{eventItem.fee_per_attendee == null ? "Not set" : money(eventItem.fee_per_attendee)}</strong><small>Fee per attendee</small></span>
                   <span className="event-mini-card"><strong>{eventItem.capacity ?? "No limit"}</strong><small>Capacity</small></span>
                 </div>
                 <div className="row-actions spread-actions">
@@ -328,39 +340,58 @@ export default function EventsAdminClient() {
       </section>
 
       <section className="section-title">
+        <h2>Fees by school</h2>
+        <p>Full booking totals per event. Cancelled and rejected attendees are excluded from fees.</p>
+      </section>
+      <section className="event-school-list">
+        {events.map((eventItem) => {
+          const totals = schoolTotals.filter((row) => row.event_id === eventItem.id)
+            .sort((a, b) => (schools.find((school) => school.id === a.school_id)?.name ?? "No school").localeCompare(schools.find((school) => school.id === b.school_id)?.name ?? "No school"));
+          if (!totals.length) return null;
+          const billable = totals.reduce((sum, row) => sum + Number(row.billable_count), 0);
+          return <section className="content-shell" key={eventItem.id}>
+            <div className="event-fee-heading"><div><h3>{eventItem.title}</h3><p className="muted">{displayDate(eventItem.starts_at)}</p></div><strong>{eventItem.fee_per_attendee == null ? "Fee not set" : `${money(billable * eventItem.fee_per_attendee)} total fees`}</strong></div>
+            <div className="responsive-table"><table><thead><tr><th>School</th><th>Attendees</th><th>Chargeable attendees</th><th>Fee per attendee</th><th>Total fee payable</th><th></th></tr></thead><tbody>
+              {totals.map((row) => <tr key={row.school_id ?? "unassigned"}>
+                <td><strong>{schools.find((school) => school.id === row.school_id)?.name ?? "No school"}</strong></td><td>{row.attendee_count}</td><td>{row.billable_count}</td>
+                <td>{eventItem.fee_per_attendee == null ? "Not set" : money(eventItem.fee_per_attendee)}</td><td><strong>{eventItem.fee_per_attendee == null ? "Fee not set" : money(Number(row.billable_count) * eventItem.fee_per_attendee)}</strong></td>
+                <td><button className="secondary-button compact" type="button" onClick={() => { const filters = { search: "", type: "", school_id: row.school_id ?? "", event_id: eventItem.id }; setAttendeeFilters(filters); void loadEvents(token, 1, false, filters); document.getElementById("event-attendees")?.scrollIntoView({ behavior: "smooth" }); }}>View attendees</button></td>
+              </tr>)}
+            </tbody></table></div>
+          </section>;
+        })}
+        {schoolTotals.length === 0 ? <p className="empty-state">No school bookings yet.</p> : null}
+      </section>
+
+      <section className="section-title" id="event-attendees">
         <h2>Attendees</h2>
         <p>Schools add these from their own event page.</p>
       </section>
       <section className="content-shell table-list">
         <div className="admin-form">
           <h2>Find attendees</h2>
+          <label>Event<select value={attendeeFilters.event_id} onChange={(event) => updateAttendeeFilter("event_id", event.target.value)}><option value="">All events</option>{events.map((eventItem) => <option key={eventItem.id} value={eventItem.id}>{eventItem.title}</option>)}</select></label>
           <label>Search<input value={attendeeFilters.search} onChange={(event) => updateAttendeeFilter("search", event.target.value)} placeholder="Name or email" /></label>
           <label>School<select value={attendeeFilters.school_id} onChange={(event) => updateAttendeeFilter("school_id", event.target.value)}><option value="">All schools</option>{schools.map((school) => <option key={school.id} value={school.id}>{school.name}</option>)}</select></label>
           <label>Type<select value={attendeeFilters.type} onChange={(event) => updateAttendeeFilter("type", event.target.value)}><option value="">All types</option><option value="student">Student</option><option value="instructor">Instructor</option><option value="parent">Parent</option><option value="guest">Guest</option></select></label>
           <div className="row-actions">
             <button className="primary-button compact" onClick={() => loadEvents(token)} type="button">Apply filters</button>
-            <button className="secondary-button compact" onClick={() => { setAttendeeFilters({ search: "", school_id: "", type: "" }); window.setTimeout(() => loadEvents(token), 0); }} type="button">Clear</button>
+            <button className="secondary-button compact" onClick={() => { const filters = { search: "", school_id: "", type: "", event_id: "" }; setAttendeeFilters(filters); void loadEvents(token, 1, false, filters); }} type="button">Clear</button>
           </div>
           <p className="small-note">Showing {bookings.length} of {bookingsPagination.total} attendees.</p>
         </div>
         {bookings.length === 0 ? (
           <article className="empty-state">No attendees added yet.</article>
         ) : (
-          bookings.map((booking) => (
-            <article className="list-row" key={booking.id}>
-              <div>
-                <h2>{booking.attendee_name}</h2>
-                <dl className="detail-grid">
-                  <div><dt>Event</dt><dd>{booking.events?.title ?? "Event"}</dd></div>
-                  <div><dt>School</dt><dd>{booking.schools?.name ?? "No school"}</dd></div>
-                  <div><dt>Type</dt><dd>{booking.attendee_type ?? "Attendee"}</dd></div>
-                  <div><dt>Email</dt><dd>{booking.attendee_email || "No email"}</dd></div>
-                  <div><dt>Phone</dt><dd>{booking.attendee_phone || "No phone"}</dd></div>
-                </dl>
-              </div>
-              <span className={`status-pill status-${booking.status}`}>{booking.status}</span>
-            </article>
-          ))
+          Array.from(new Set(bookings.map((booking) => booking.school_id))).sort((a, b) => (schools.find((school) => school.id === a)?.name ?? "No school").localeCompare(schools.find((school) => school.id === b)?.name ?? "No school")).map((schoolId) => {
+            const attendees = bookings.filter((booking) => booking.school_id === schoolId);
+            return <details className="event-school-group" key={schoolId ?? "unassigned"} open>
+              <summary><strong>{attendees[0]?.schools?.name ?? "No school"}</strong><span>{attendees.length} attendees shown</span></summary>
+              <div className="responsive-table"><table><thead><tr><th>Attendee</th><th>Event</th><th>Type</th><th>Email</th><th>Phone</th><th>Status</th></tr></thead><tbody>
+                {attendees.map((booking) => <tr key={booking.id}><td><strong>{booking.attendee_name}</strong></td><td>{booking.events?.title ?? "Event"}</td><td>{booking.attendee_type ?? "Attendee"}</td><td>{booking.attendee_email || "-"}</td><td>{booking.attendee_phone || "-"}</td><td><span className={`status-pill status-${booking.status}`}>{booking.status}</span></td></tr>)}
+              </tbody></table></div>
+            </details>;
+          })
         )}
         {bookingsPagination.has_more ? (
           <button className="secondary-button" disabled={busy} onClick={() => loadEvents(token, bookingsPagination.page + 1, true)} type="button">Load more attendees</button>

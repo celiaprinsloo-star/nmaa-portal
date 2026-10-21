@@ -6,7 +6,7 @@ type EventRouteContext = {
 };
 
 const eventSelect =
-  "id,province_id,school_id,title,event_type,description,venue,starts_at,ends_at,capacity,status,provinces(name,code),schools(name)";
+  "id,province_id,school_id,title,event_type,description,venue,starts_at,ends_at,capacity,fee_per_attendee,status,provinces(name,code),schools(name)";
 
 function cleanEventBody(body: Record<string, unknown> | null) {
   return {
@@ -19,6 +19,7 @@ function cleanEventBody(body: Record<string, unknown> | null) {
     starts_at: String(body?.starts_at ?? "").trim(),
     ends_at: String(body?.ends_at ?? "").trim() || null,
     capacity: body?.capacity === "" || body?.capacity == null ? null : Number(body.capacity),
+    fee_per_attendee: body?.fee_per_attendee === "" || body?.fee_per_attendee == null ? null : Number(body.fee_per_attendee),
     status: String(body?.status ?? "open").trim() || "open",
     updated_at: new Date().toISOString(),
   };
@@ -32,6 +33,10 @@ export async function PATCH(request: Request, context: EventRouteContext) {
   const { id } = await context.params;
   const body = await request.json().catch(() => null);
   const event = cleanEventBody(body);
+
+  if (event.fee_per_attendee !== null && (!Number.isFinite(event.fee_per_attendee) || event.fee_per_attendee < 0)) {
+    return Response.json({ error: "Fee per attendee must be a valid amount of zero or more." }, { status: 400 });
+  }
 
   if (!event.title || !event.starts_at) {
     return Response.json({ error: "Event title and start date/time are required." }, { status: 400 });

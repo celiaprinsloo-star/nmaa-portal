@@ -3,7 +3,7 @@ import { paginationFromUrl, paginationPayload } from "@/lib/server/pagination";
 import { createSupabaseAdminClient } from "@/lib/supabaseAdmin";
 
 const eventSelect =
-  "id,province_id,school_id,title,event_type,description,venue,starts_at,ends_at,capacity,status,provinces(name,code),schools(name)";
+  "id,province_id,school_id,title,event_type,description,venue,starts_at,ends_at,capacity,fee_per_attendee,status,provinces(name,code),schools(name)";
 
 function cleanEventBody(body: Record<string, unknown> | null) {
   return {
@@ -16,6 +16,7 @@ function cleanEventBody(body: Record<string, unknown> | null) {
     starts_at: String(body?.starts_at ?? "").trim(),
     ends_at: String(body?.ends_at ?? "").trim() || null,
     capacity: body?.capacity === "" || body?.capacity == null ? null : Number(body.capacity),
+    fee_per_attendee: body?.fee_per_attendee === "" || body?.fee_per_attendee == null ? null : Number(body.fee_per_attendee),
     status: String(body?.status ?? "open").trim() || "open",
   };
 }
@@ -30,6 +31,7 @@ export async function GET(request: Request) {
   const attendeeSearch = url.searchParams.get("attendee_search")?.trim();
   const attendeeSchoolId = url.searchParams.get("attendee_school_id")?.trim();
   const attendeeType = url.searchParams.get("attendee_type")?.trim();
+  const attendeeEventId = url.searchParams.get("attendee_event_id")?.trim();
   const { page, pageSize, from, to } = paginationFromUrl(request.url);
   const bookingsQuery = supabase
     .from("event_bookings")
@@ -39,14 +41,13 @@ export async function GET(request: Request) {
   if (attendeeSearch) bookingsQuery.or(`attendee_name.ilike.%${attendeeSearch}%,attendee_email.ilike.%${attendeeSearch}%`);
   if (attendeeSchoolId) bookingsQuery.eq("school_id", attendeeSchoolId);
   if (attendeeType) bookingsQuery.eq("attendee_type", attendeeType);
+  if (attendeeEventId) bookingsQuery.eq("event_id", attendeeEventId);
   bookingsQuery.range(from, to);
 
   const [eventsResult, bookingsResult, bookingCountsResult, provincesResult, schoolsResult] = await Promise.all([
     supabase.from("events").select(eventSelect).order("starts_at", { ascending: false }),
     bookingsQuery,
-    supabase
-      .from("event_bookings")
-      .select("event_id"),
+    supabase.rpc("event_school_booking_totals"),
     supabase.from("provinces").select("id,name,code").order("name"),
     supabase.from("schools").select("id,province_id,name").order("name"),
   ]);
@@ -59,11 +60,14 @@ export async function GET(request: Request) {
 
   const events = eventsResult.data.map((event) => ({
     ...event,
-    booking_count: bookingCountsResult.data.filter((booking) => booking.event_id === event.id).length,
+    booking_count: (bookingCountsResult.data as { event_id: string; attendee_count: number }[])
+      .filter((booking) => booking.event_id === event.id)
+      .reduce((total, booking) => total + Number(booking.attendee_count), 0),
   }));
 
   return Response.json({
     events,
+    school_totals: bookingCountsResult.data,
     bookings: bookingsResult.data,
     bookings_pagination: paginationPayload(page, pageSize, bookingsResult.count),
     provinces: provincesResult.data,
@@ -78,6 +82,10 @@ export async function POST(request: Request) {
 
   const body = await request.json().catch(() => null);
   const event = cleanEventBody(body);
+
+  if (event.fee_per_attendee !== null && (!Number.isFinite(event.fee_per_attendee) || event.fee_per_attendee < 0)) {
+    return Response.json({ error: "Fee per attendee must be a valid amount of zero or more." }, { status: 400 });
+  }
 
   if (!event.title || !event.starts_at) {
     return Response.json({ error: "Event title and start date/time are required." }, { status: 400 });

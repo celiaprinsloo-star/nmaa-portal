@@ -28,7 +28,7 @@ export async function GET(request: Request) {
 
   const eventsQuery = supabase
     .from("events")
-    .select("id,province_id,school_id,title,event_type,description,venue,starts_at,ends_at,capacity,status,provinces(name,code),schools(name)")
+    .select("id,province_id,school_id,title,event_type,description,venue,starts_at,ends_at,capacity,fee_per_attendee,status,provinces(name,code),schools(name)")
     .in("status", ["open", "published"])
     .order("starts_at", { ascending: true });
 

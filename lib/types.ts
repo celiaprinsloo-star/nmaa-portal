@@ -132,6 +132,7 @@ export type TournamentSchoolFeePayment = {
 };
 
 export type Event = {
+  fee_per_attendee?: number | null;
   id: string;
   province_id: string | null;
   school_id: string | null;
