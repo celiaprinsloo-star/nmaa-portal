@@ -92,7 +92,8 @@ export async function DELETE(request: Request, context: StudentRouteContext) {
     return Response.json({ error: "Student not found." }, { status: 404 });
   }
 
-  const { error } = await supabase.from("students").delete().eq("id", id);
+  const { error } = await supabase.from("students")
+    .update({ membership_status: "inactive" }).eq("id", id).eq("school_id", existing.school_id);
 
   if (error) {
     return Response.json({ error: error.message }, { status: 400 });
@@ -100,10 +101,10 @@ export async function DELETE(request: Request, context: StudentRouteContext) {
 
   await logAuditEvent({
     actorId: user.id,
-    action: "student.deleted",
+    action: "student.deactivated",
     entityTable: "students",
     entityId: id,
-    summary: "Deleted student",
+    summary: "Marked student inactive",
   });
 
   return Response.json({ ok: true });

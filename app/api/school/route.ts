@@ -34,7 +34,7 @@ export async function GET(request: Request) {
     return Response.json({ error: error.message }, { status: 400 });
   }
 
-  return Response.json({ school: data });
+  return Response.json({ school: data, role: user.profile.role });
 }
 
 export async function PATCH(request: Request) {

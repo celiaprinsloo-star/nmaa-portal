@@ -39,8 +39,8 @@ export async function GET(request: Request) {
 
   if (!user) return response;
 
-  if (!user.profile.school_id) {
-    return Response.json({ error: "No school linked to your profile." }, { status: 403 });
+  if (user.profile.role !== "school_owner" || !user.profile.school_id) {
+    return Response.json({ error: "Only linked school owners can view school orders." }, { status: 403 });
   }
 
   const supabase = createSupabaseAdminClient();

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import BrandMark from "@/app/components/BrandMark";
 import SignOutButton from "@/app/components/SignOutButton";
+import SchoolNavigation from "@/app/components/SchoolNavigation";
 import { createSupabaseBrowserClient } from "@/lib/supabaseClient";
 import type { Event as PortalEvent, EventBooking, Instructor, Student } from "@/lib/types";
 
@@ -224,6 +225,7 @@ export default function SchoolEventsClient() {
         </div>
       </header>
 
+      <SchoolNavigation instructor={!canCreateEvents} />
       {error ? <section className="content-shell"><p className="form-error">{error}</p></section> : null}
 
       <section className="two-column-workspace">

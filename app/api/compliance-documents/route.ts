@@ -21,7 +21,6 @@ function cleanDocumentBody(body: Record<string, unknown> | null) {
     instructor_id: String(body?.instructor_id ?? "").trim() || null,
     requirement_id: String(body?.requirement_id ?? "").trim() || null,
     document_name: String(body?.document_name ?? "").trim(),
-    storage_path: String(body?.storage_path ?? "").trim() || null,
     status: String(body?.status ?? "submitted").trim() || "submitted",
     expires_at: String(body?.expires_at ?? "").trim() || null,
   };
@@ -33,7 +32,6 @@ function cleanDocumentForm(formData: FormData) {
     instructor_id: String(formData.get("instructor_id") ?? "").trim() || null,
     requirement_id: String(formData.get("requirement_id") ?? "").trim() || null,
     document_name: String(formData.get("document_name") ?? "").trim(),
-    storage_path: String(formData.get("storage_path") ?? "").trim() || null,
     status: String(formData.get("status") ?? "submitted").trim() || "submitted",
     expires_at: String(formData.get("expires_at") ?? "").trim() || null,
   };
@@ -165,7 +163,15 @@ export async function POST(request: Request) {
   }
 
   const uploadedFile = formData?.get("file");
-  const uploadResult = await uploadComplianceFile(supabase, uploadedFile instanceof File ? uploadedFile : null, document.school_id);
+  if (!(uploadedFile instanceof File) || !uploadedFile.size) {
+    return Response.json({ error: "Choose a certificate to upload." }, { status: 400 });
+  }
+  if (document.instructor_id) {
+    const { data: instructor } = await supabase.from("instructors").select("id")
+      .eq("id", document.instructor_id).eq("school_id", document.school_id).maybeSingle();
+    if (!instructor) return Response.json({ error: "Select an instructor from this school." }, { status: 400 });
+  }
+  const uploadResult = await uploadComplianceFile(supabase, uploadedFile, document.school_id);
 
   if ("error" in uploadResult && uploadResult.error) {
     return Response.json({ error: uploadResult.error }, { status: 400 });
@@ -177,7 +183,10 @@ export async function POST(request: Request) {
     .select(documentSelect)
     .single();
 
-  if (error) return Response.json({ error: error.message }, { status: 400 });
+  if (error) {
+    if (uploadResult.storage_path) await supabase.storage.from(complianceBucket).remove([uploadResult.storage_path]);
+    return Response.json({ error: error.message }, { status: 400 });
+  }
 
   return Response.json({ document: data });
 }

@@ -1,6 +1,7 @@
 import { hasAdminAccess } from "@/lib/server/auth";
 import { requireApprovedUser } from "@/lib/server/access";
 import { createSupabaseAdminClient } from "@/lib/supabaseAdmin";
+import { readAllPages } from "@/lib/server/readAllPages";
 
 type StudentRow = {
   id: string;
@@ -113,9 +114,10 @@ export async function GET(request: Request) {
       .select("id,province_id,name,city,affiliation_status,provinces(name,code)")
       .order("name"),
     supabase.from("provinces").select("id,name,code").order("name"),
-    supabase
+    readAllPages((from, to) => supabase
       .from("students")
-      .select("id,school_id,date_of_birth,gender,race,membership_status"),
+      .select("id,school_id,date_of_birth,gender,race,membership_status", { count: "exact" })
+      .order("id").range(from, to)),
   ]);
 
   if (schoolsResult.error) return Response.json({ error: schoolsResult.error.message }, { status: 400 });

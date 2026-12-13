@@ -2,6 +2,7 @@ import { requireAdmin } from "@/lib/server/requireAdmin";
 import { logAuditEvent } from "@/lib/server/audit";
 import { paginationFromUrl, paginationPayload } from "@/lib/server/pagination";
 import { createSupabaseAdminClient } from "@/lib/supabaseAdmin";
+import { readAllPages } from "@/lib/server/readAllPages";
 
 function cleanSchoolBody(body: Record<string, unknown> | null) {
   return {
@@ -52,15 +53,17 @@ export async function GET(request: Request) {
       .select("id,province_id,name,registration_number,city,address,contact_email,contact_phone,logo_url,affiliation_status,provinces(name,code)")
       .order("name"),
     supabase.from("provinces").select("id,name,code").order("name"),
-    supabase.from("students").select("id,school_id,date_of_birth,gender,race,membership_status"),
+    readAllPages((from, to) => supabase.from("students")
+      .select("id,school_id,date_of_birth,gender,race,membership_status", { count: "exact" }).order("id").range(from, to)),
     supabase
       .from("compliance_requirements")
       .select("id,applies_to,active")
       .eq("active", true),
-    supabase
+    readAllPages((from, to) => supabase
       .from("compliance_documents")
-      .select("id,school_id,instructor_id,requirement_id,status,expires_at"),
-    supabase.from("instructors").select("id,school_id,active"),
+      .select("id,school_id,instructor_id,requirement_id,status,expires_at", { count: "exact" }).order("id").range(from, to)),
+    readAllPages((from, to) => supabase.from("instructors")
+      .select("id,school_id,active", { count: "exact" }).order("id").range(from, to)),
   ]);
 
   if (schoolsResult.error) {

@@ -87,7 +87,7 @@ export async function GET(request: Request) {
   const studentsQuery = supabase
     .from("students")
     .select("id,school_id,instructor_id,first_name,last_name,date_of_birth,gender,race,belt_rank,membership_status,schools(name)", { count: "exact" })
-    .order("last_name");
+    .order("last_name").order("id");
 
   const filteredSchoolIds = requestedSchoolId ? schoolIds.filter((schoolId) => schoolId === requestedSchoolId) : schoolIds;
 
@@ -105,9 +105,7 @@ export async function GET(request: Request) {
   if (race) studentsQuery.eq("race", race);
   if (rank) studentsQuery.eq("belt_rank", rank);
 
-  if (!ageGroup) studentsQuery.range(from, to);
-
-  const [studentsResult, schoolsResult] = await Promise.all([studentsQuery, schoolsQuery]);
+  const [studentsResult, schoolsResult] = await Promise.all([studentsQuery.range(ageGroup ? 0 : from, ageGroup ? 99 : to), schoolsQuery]);
 
   if (studentsResult.error) {
     return Response.json({ error: studentsResult.error.message }, { status: 400 });
@@ -117,9 +115,17 @@ export async function GET(request: Request) {
     return Response.json({ error: schoolsResult.error.message }, { status: 400 });
   }
 
-  const filteredStudents = ageGroup
-    ? studentsResult.data.filter((student) => matchesAgeGroup(student.date_of_birth, ageGroup))
-    : studentsResult.data;
+  const rows = studentsResult.data;
+  if (ageGroup) {
+    for (let offset = rows.length; offset < (studentsResult.count ?? 0);) {
+      const result = await studentsQuery.range(offset, offset + 99);
+      if (result.error) return Response.json({ error: result.error.message }, { status: 400 });
+      if (!result.data.length) break;
+      rows.push(...result.data);
+      offset += result.data.length;
+    }
+  }
+  const filteredStudents = ageGroup ? rows.filter((student) => matchesAgeGroup(student.date_of_birth, ageGroup)) : rows;
   const pagedStudents = ageGroup ? filteredStudents.slice(from, to + 1) : filteredStudents;
 
   return Response.json({

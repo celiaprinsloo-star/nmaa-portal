@@ -12,7 +12,9 @@ export default function LoginForm() {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
-  const nextPath = searchParams.get("next") || "/dashboard";
+  const requestedPath = searchParams.get("next") ?? "";
+  const nextPath = /^\/(?![\/\\])/.test(requestedPath) &&
+    !/[\\\u0000-\u001f\u007f]/.test(requestedPath) ? requestedPath : "/dashboard";
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

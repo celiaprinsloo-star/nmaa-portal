@@ -1,5 +1,6 @@
 import { canAccessSchool, requireApprovedUser } from "@/lib/server/access";
 import { logAuditEvent } from "@/lib/server/audit";
+import { validateTournamentParticipation } from "@/lib/server/tournamentParticipation";
 import { createSupabaseAdminClient } from "@/lib/supabaseAdmin";
 import { normalizeOptionalTournamentResult, normalizeTournamentCategory, tournamentPointsForResult } from "@/lib/tournamentRules";
 
@@ -9,14 +10,15 @@ type EntryRouteContext = {
 
 function cleanEntryBody(body: Record<string, unknown> | null) {
   const medal = normalizeOptionalTournamentResult(String(body?.medal ?? body?.result ?? ""));
-  const status = String(body?.status ?? "entered").trim() || "entered";
+  const resultLabel = String(body?.result_label ?? "").trim() || null;
+  const status = medal || resultLabel ? "entered" : "registered";
 
   return {
     tournament_id: String(body?.tournament_id ?? "").trim(),
     student_id: String(body?.student_id ?? "").trim(),
     school_id: String(body?.school_id ?? "").trim(),
     category: normalizeTournamentCategory(String(body?.category ?? "")) || null,
-    result_label: String(body?.result_label ?? "").trim() || null,
+    result_label: resultLabel,
     medal,
     points: medal ? tournamentPointsForResult(medal) : null,
     special_needs: Boolean(body?.special_needs),
@@ -32,7 +34,8 @@ export async function PATCH(request: Request, context: EntryRouteContext) {
   const { id } = await context.params;
   const body = await request.json().catch(() => null);
   const supabase = createSupabaseAdminClient();
-  const { data: existing } = await supabase.from("tournament_entries").select("school_id,status").eq("id", id).single();
+  const { data: existing } = await supabase.from("tournament_entries")
+    .select("school_id,status,student_id,tournament_id,category").eq("id", id).single();
 
   if (body?.clear_result === true) {
     if (!existing || !(await canAccessSchool(supabase, user, existing.school_id))) {
@@ -69,6 +72,16 @@ export async function PATCH(request: Request, context: EntryRouteContext) {
   if (!existing || !(await canAccessSchool(supabase, user, existing.school_id)) || !(await canAccessSchool(supabase, user, entry.school_id))) {
     return Response.json({ error: "Tournament event not found." }, { status: 404 });
   }
+
+  const sameRegistration = existing.school_id === entry.school_id && existing.student_id === entry.student_id &&
+    existing.tournament_id === entry.tournament_id && existing.category === entry.category;
+  if (user.profile.role === "instructor" && !sameRegistration) {
+    return Response.json({ error: "Instructors can edit results without changing the registration details." }, { status: 403 });
+  }
+  const validationError = await validateTournamentParticipation(
+    supabase, entry, entry.status === "registered" || !sameRegistration, sameRegistration && entry.status !== "registered",
+  );
+  if (validationError) return Response.json({ error: validationError }, { status: 400 });
 
   const { data: duplicateEntry } = await supabase
     .from("tournament_entries")

@@ -6,6 +6,7 @@ import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import BrandMark from "@/app/components/BrandMark";
 import SignOutButton from "@/app/components/SignOutButton";
+import SchoolNavigation from "@/app/components/SchoolNavigation";
 import { createSupabaseBrowserClient } from "@/lib/supabaseClient";
 import { tournamentCategories, tournamentPointsForResult, tournamentResults } from "@/lib/tournamentRules";
 import type {
@@ -176,6 +177,7 @@ function ageBasisLabel(value: string | null | undefined) {
 export default function SchoolClient({ section = "overview" }: SchoolClientProps) {
   const [token, setToken] = useState("");
   const [school, setSchool] = useState<School | null>(null);
+  const [workspaceRole, setWorkspaceRole] = useState("");
   const [schoolForm, setSchoolForm] = useState(emptySchool);
   const [instructors, setInstructors] = useState<Instructor[]>([]);
   const [instructorForm, setInstructorForm] = useState(emptyInstructor);
@@ -240,10 +242,16 @@ export default function SchoolClient({ section = "overview" }: SchoolClientProps
           }))
         : Promise.resolve({ ok: true, payload: { entries: [], tournaments: [], students: [] } }),
       needsStudents
-        ? fetch("/api/students", { headers }).then(async (response) => ({
-            ok: response.ok,
-            payload: await response.json(),
-          }))
+        ? (async () => {
+            const students: Student[] = [];
+            for (let page = 1; ; page += 1) {
+              const response = await fetch(`/api/students?page_size=100&page=${page}`, { headers });
+              const payload = await response.json();
+              if (!response.ok) return { ok: false, payload };
+              students.push(...payload.students);
+              if (!payload.pagination?.has_more) return { ok: true, payload: { students } };
+            }
+          })()
         : Promise.resolve({ ok: true, payload: { students: [] } }),
     ]);
 
@@ -260,6 +268,7 @@ export default function SchoolClient({ section = "overview" }: SchoolClientProps
 
     const activeSchool = schoolPayload.school as School;
     setSchool(activeSchool);
+    setWorkspaceRole(schoolPayload.role);
     setSchoolForm({
       name: activeSchool.name,
       registration_number: activeSchool.registration_number ?? "",
@@ -801,11 +810,41 @@ export default function SchoolClient({ section = "overview" }: SchoolClientProps
     },
   );
 
+  function documentStatus(document: ComplianceDocument | undefined) {
+    if (!document) return "outstanding";
+    if (document.status === "rejected") return "rejected";
+    if (document.status === "expired") return "expired";
+    if (document.expires_at) {
+      const daysToExpiry = Math.ceil((Date.parse(document.expires_at) - todayTimestamp) / 86400000);
+      if (daysToExpiry < 0) return "expired";
+      if (document.status === "approved" && daysToExpiry <= 30) return "expiring";
+    }
+    return document.status;
+  }
+
+  function currentDocument(requirementId: string, instructorId: string | null) {
+    const priority: Record<string, number> = { approved: 0, expiring: 0, submitted: 1, pending: 1, rejected: 2, expired: 2 };
+    return documents.filter((item) => item.requirement_id === requirementId && (item.instructor_id ?? null) === instructorId)
+      .sort((a, b) => (priority[documentStatus(a)] ?? 2) - (priority[documentStatus(b)] ?? 2) ||
+        (b.expires_at ?? "").localeCompare(a.expires_at ?? ""))[0];
+  }
+
+  async function downloadDocument(id: string) {
+    try {
+      const response = await fetch(`/api/compliance-documents/${id}`, { headers: { Authorization: `Bearer ${token}` } });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error ?? "Unable to download certificate.");
+      window.location.assign(payload.url);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Unable to download certificate.");
+    }
+  }
+
   const complianceChecklist = [
     ...requirements
       .filter((requirement) => requirement.applies_to === "school")
       .map((requirement) => {
-        const document = documents.find((item) => item.requirement_id === requirement.id && !item.instructor_id);
+        const document = currentDocument(requirement.id, null);
         return {
           key: `school-${requirement.id}`,
           label: requirement.name,
@@ -817,7 +856,7 @@ export default function SchoolClient({ section = "overview" }: SchoolClientProps
       .filter((requirement) => requirement.applies_to === "instructor")
       .flatMap((requirement) =>
         instructors.map((instructor) => {
-          const document = documents.find((item) => item.requirement_id === requirement.id && item.instructor_id === instructor.id);
+          const document = currentDocument(requirement.id, instructor.id);
           return {
             key: `${instructor.id}-${requirement.id}`,
             label: requirement.name,
@@ -1311,6 +1350,7 @@ export default function SchoolClient({ section = "overview" }: SchoolClientProps
 
   function renderHeader() {
     return (
+      <>
       <header className="page-header">
         <div>
           <BrandMark compact />
@@ -1324,6 +1364,8 @@ export default function SchoolClient({ section = "overview" }: SchoolClientProps
           <SignOutButton />
         </div>
       </header>
+      {workspaceRole === "school_owner" || workspaceRole === "instructor" ? <SchoolNavigation instructor={workspaceRole === "instructor"} /> : null}
+      </>
     );
   }
 
@@ -1449,12 +1491,11 @@ export default function SchoolClient({ section = "overview" }: SchoolClientProps
                   <h2>{item.label}</h2>
                   <dl className="detail-grid">
                     <div><dt>Owner</dt><dd>{item.owner}</dd></div>
-                    <div><dt>Status</dt><dd>{item.document?.status ?? "Outstanding"}</dd></div>
                     <div><dt>File</dt><dd>{item.document?.file_name ?? "No file submitted"}</dd></div>
                   </dl>
                 </div>
-                <span className={`status-pill status-${item.document ? item.document.status : "pending"}`}>
-                  {item.document ? "Submitted" : "Needed"}
+                <span className={`status-pill status-${documentStatus(item.document)}`}>
+                  {documentStatus(item.document)}
                 </span>
               </article>
             ))
@@ -1484,7 +1525,10 @@ export default function SchoolClient({ section = "overview" }: SchoolClientProps
                     <div><dt>Expiry</dt><dd>{document.expires_at ?? "No expiry"}</dd></div>
                   </dl>
                 </div>
-                <button className="secondary-button compact" onClick={() => editDocument(document)} type="button">Edit</button>
+                <div className="row-actions">
+                  {document.file_name ? <button className="secondary-button compact" onClick={() => downloadDocument(document.id)} type="button">Download</button> : null}
+                  <button className="secondary-button compact" onClick={() => editDocument(document)} type="button">Edit</button>
+                </div>
               </article>
             ))}
           </section>

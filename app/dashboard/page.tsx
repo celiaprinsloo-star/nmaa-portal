@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import BrandMark from "@/app/components/BrandMark";
 import SignOutButton from "@/app/components/SignOutButton";
+import SchoolNavigation from "@/app/components/SchoolNavigation";
 import { createSupabaseBrowserClient } from "@/lib/supabaseClient";
 import type { Profile, UserRole } from "@/lib/types";
 
@@ -85,15 +86,6 @@ const cardSets: Record<UserRole, DashboardCard[]> = {
     { title: "Statistics", description: "View totals by national, province, and school level.", href: "/statistics" },
   ],
 };
-
-const calendarShellStyle = {
-  width: "min(1180px, 100%)",
-  margin: "0 auto 22px",
-  display: "grid",
-  gridTemplateColumns: "minmax(0, 1fr) 360px",
-  gap: "18px",
-  alignItems: "start",
-} satisfies React.CSSProperties;
 
 const calendarPanelStyle = {
   display: "grid",
@@ -247,6 +239,7 @@ export default function DashboardPage() {
           <SignOutButton />
         </div>
       </header>
+      {profile.role === "school_owner" || profile.role === "instructor" ? <SchoolNavigation instructor={profile.role === "instructor"} /> : null}
       <section className="card-grid">
         {cards.map((card) => (
           <article className="feature-card" key={card.title}>
@@ -265,7 +258,7 @@ export default function DashboardPage() {
         <h2>Calendar</h2>
         <p>Events, tournaments, and important compliance dates.</p>
       </section>
-      <section style={calendarShellStyle}>
+      <section className="dashboard-calendar">
         <article style={calendarPanelStyle}>
           <div className="row-actions" style={{ justifyContent: "space-between" }}>
             <div>

@@ -1,18 +1,20 @@
 import { canAccessSchool, getAllowedSchoolIds, requireApprovedUser } from "@/lib/server/access";
 import { logAuditEvent } from "@/lib/server/audit";
+import { validateTournamentParticipation } from "@/lib/server/tournamentParticipation";
 import { createSupabaseAdminClient } from "@/lib/supabaseAdmin";
 import { normalizeOptionalTournamentResult, normalizeTournamentCategory, tournamentPointsForResult } from "@/lib/tournamentRules";
 
 function cleanEntryBody(body: Record<string, unknown> | null) {
   const medal = normalizeOptionalTournamentResult(String(body?.medal ?? body?.result ?? ""));
-  const status = String(body?.status ?? "entered").trim() || "entered";
+  const resultLabel = String(body?.result_label ?? "").trim() || null;
+  const status = medal || resultLabel ? "entered" : "registered";
 
   return {
     tournament_id: String(body?.tournament_id ?? "").trim(),
     student_id: String(body?.student_id ?? "").trim(),
     school_id: String(body?.school_id ?? "").trim(),
     category: normalizeTournamentCategory(String(body?.category ?? "")) || null,
-    result_label: String(body?.result_label ?? "").trim() || null,
+    result_label: resultLabel,
     medal,
     points: medal ? tournamentPointsForResult(medal) : null,
     special_needs: Boolean(body?.special_needs),
@@ -117,8 +119,13 @@ export async function POST(request: Request) {
     .eq("category", entry.category)
     .maybeSingle();
 
+  const validationError = await validateTournamentParticipation(
+    supabase, entry, entry.status === "registered", existingEntry?.school_id === entry.school_id && entry.status !== "registered",
+  );
+  if (validationError) return Response.json({ error: validationError }, { status: 400 });
+
   if (existingEntry) {
-    const isResultSubmission = Boolean(entry.medal || entry.result_label || entry.status !== "registered");
+    const isResultSubmission = entry.status !== "registered";
 
     if (isResultSubmission) {
       if (!(await canAccessSchool(supabase, user, existingEntry.school_id))) {

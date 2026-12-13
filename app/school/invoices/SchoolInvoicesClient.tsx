@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import BrandMark from "@/app/components/BrandMark";
 import SignOutButton from "@/app/components/SignOutButton";
+import SchoolNavigation from "@/app/components/SchoolNavigation";
 import { createSupabaseBrowserClient } from "@/lib/supabaseClient";
 import type { SchoolInvoice } from "@/lib/types";
 
@@ -74,6 +75,7 @@ export default function SchoolInvoicesClient() {
         </div>
       </header>
 
+      <SchoolNavigation />
       {error ? <section className="content-shell"><p className="form-error">{error}</p></section> : null}
 
       <section className="stat-grid">

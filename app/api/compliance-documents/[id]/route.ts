@@ -25,7 +25,6 @@ function cleanDocumentBody(body: Record<string, unknown> | null) {
     instructor_id: String(body?.instructor_id ?? "").trim() || null,
     requirement_id: String(body?.requirement_id ?? "").trim() || null,
     document_name: String(body?.document_name ?? "").trim(),
-    storage_path: String(body?.storage_path ?? "").trim() || null,
     status: String(body?.status ?? "submitted").trim() || "submitted",
     expires_at: String(body?.expires_at ?? "").trim() || null,
   };
@@ -37,7 +36,6 @@ function cleanDocumentForm(formData: FormData) {
     instructor_id: String(formData.get("instructor_id") ?? "").trim() || null,
     requirement_id: String(formData.get("requirement_id") ?? "").trim() || null,
     document_name: String(formData.get("document_name") ?? "").trim(),
-    storage_path: String(formData.get("storage_path") ?? "").trim() || null,
     status: String(formData.get("status") ?? "submitted").trim() || "submitted",
     expires_at: String(formData.get("expires_at") ?? "").trim() || null,
   };
@@ -76,6 +74,25 @@ async function uploadComplianceFile(
   };
 }
 
+export async function GET(request: Request, context: DocumentRouteContext) {
+  const { user, response } = await requireApprovedUser(request);
+  if (!user) return response;
+  if (user.profile.role !== "school_owner" || !user.profile.school_id) {
+    return Response.json({ error: "School owner access required." }, { status: 403 });
+  }
+  const { id } = await context.params;
+  const supabase = createSupabaseAdminClient();
+  const { data } = await supabase.from("compliance_documents").select("storage_path,file_name")
+    .eq("id", id).eq("school_id", user.profile.school_id).maybeSingle();
+  if (!data?.storage_path?.startsWith(`${user.profile.school_id}/`)) {
+    return Response.json({ error: "Certificate file not found." }, { status: 404 });
+  }
+  const { data: signed } = await supabase.storage.from(complianceBucket)
+    .createSignedUrl(data.storage_path, 300, { download: data.file_name ?? true });
+  if (!signed) return Response.json({ error: "Unable to download certificate." }, { status: 502 });
+  return Response.json({ url: signed.signedUrl }, { headers: { "Cache-Control": "no-store" } });
+}
+
 export async function PATCH(request: Request, context: DocumentRouteContext) {
   const { user, response } = await requireApprovedUser(request);
 
@@ -103,11 +120,16 @@ export async function PATCH(request: Request, context: DocumentRouteContext) {
   const supabase = createSupabaseAdminClient();
   const { data: existing } = await supabase.from("compliance_documents").select("school_id").eq("id", id).single();
 
-  if (!existing?.school_id || !(await canAccessSchool(supabase, user, existing.school_id)) || !(await canAccessSchool(supabase, user, document.school_id))) {
+  if (!existing?.school_id || existing.school_id !== document.school_id || !(await canAccessSchool(supabase, user, existing.school_id))) {
     return Response.json({ error: "Compliance document not found." }, { status: 404 });
   }
 
   const uploadedFile = formData?.get("file");
+  if (document.instructor_id) {
+    const { data: instructor } = await supabase.from("instructors").select("id")
+      .eq("id", document.instructor_id).eq("school_id", existing.school_id).maybeSingle();
+    if (!instructor) return Response.json({ error: "Select an instructor from this school." }, { status: 400 });
+  }
   const uploadResult = await uploadComplianceFile(supabase, uploadedFile instanceof File ? uploadedFile : null, document.school_id);
 
   if ("error" in uploadResult && uploadResult.error) {
@@ -121,7 +143,10 @@ export async function PATCH(request: Request, context: DocumentRouteContext) {
     .select(documentSelect)
     .single();
 
-  if (error) return Response.json({ error: error.message }, { status: 400 });
+  if (error) {
+    if (uploadResult.storage_path) await supabase.storage.from(complianceBucket).remove([uploadResult.storage_path]);
+    return Response.json({ error: error.message }, { status: 400 });
+  }
 
   return Response.json({ document: data });
 }

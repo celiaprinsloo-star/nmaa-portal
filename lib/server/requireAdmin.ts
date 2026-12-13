@@ -1,10 +1,10 @@
 import "server-only";
 
 import { hasAdminAccess } from "@/lib/server/auth";
-import { requireUser } from "@/lib/server/requireUser";
+import { requireApprovedUser } from "@/lib/server/access";
 
 export async function requireAdmin(request: Request) {
-  const { user, response } = await requireUser(request);
+  const { user, response } = await requireApprovedUser(request);
 
   if (!user) {
     return { user: null, response };

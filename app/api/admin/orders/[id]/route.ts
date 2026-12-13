@@ -53,11 +53,12 @@ export async function PATCH(request: Request, context: OrderRouteContext) {
     return Response.json({ error: existingOrderError?.message ?? "Order not found." }, { status: 404 });
   }
 
-  const { data: existingInvoice } = await supabase
+  const { data: existingInvoice, error: existingInvoiceError } = await supabase
     .from("school_invoices")
     .select("id,invoice_number")
     .eq("source_order_id", id)
     .maybeSingle();
+  if (existingInvoiceError) return Response.json({ error: existingInvoiceError.message }, { status: 400 });
 
   const orderItems = existingOrder.school_order_items ?? [];
   const updatesById = new Map(itemUpdates.map((item) => [String(item.id ?? ""), item]));
@@ -123,7 +124,7 @@ export async function PATCH(request: Request, context: OrderRouteContext) {
     return Response.json({ error: error.message }, { status: 400 });
   }
 
-  if (!existingInvoice && existingOrder.status !== "processing" && status === "processing") {
+  if (!existingInvoice && status === "processing") {
     const descriptionLines = [
       `Invoice created automatically from order ${id.slice(0, 8)} when moved to processing.`,
       discountZar > 0 ? `Discount applied: R${discountZar.toFixed(2)}${discountNote ? ` (${discountNote})` : ""}.` : "",

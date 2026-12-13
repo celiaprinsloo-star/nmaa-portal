@@ -6,6 +6,8 @@ import BrandMark from "@/app/components/BrandMark";
 import SignOutButton from "@/app/components/SignOutButton";
 import { createSupabaseBrowserClient } from "@/lib/supabaseClient";
 import type { School, Student } from "@/lib/types";
+import { parseStudentCsv, studentCsvHeaders } from "@/lib/studentCsv";
+import SchoolNavigation from "@/app/components/SchoolNavigation";
 
 const beltRanks = [
   "White",
@@ -59,6 +61,8 @@ export default function StudentsClient() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const studentFormRef = useRef<HTMLFormElement | null>(null);
+  const [appliedQuery, setAppliedQuery] = useState("");
+  const [importReport, setImportReport] = useState<string[]>([]);
 
   async function loadStudents(activeToken: string, page = 1, append = false) {
     const params = new URLSearchParams(window.location.search);
@@ -88,6 +92,7 @@ export default function StudentsClient() {
     }
 
     setStudents((current) => (append ? [...current, ...payload.students] : payload.students));
+    setAppliedQuery(query.toString());
     setSchools(payload.schools);
     setSelectedSchoolName(requestedSchoolId ? payload.schools[0]?.name ?? "" : "");
     if (requestedAgeGroup && !filters.age_group) {
@@ -180,7 +185,7 @@ export default function StudentsClient() {
     await loadStudents(token);
   }
 
-  async function deleteStudent(studentId: string) {
+  async function deactivateStudent(studentId: string) {
     setBusy(true);
     setError("");
 
@@ -192,16 +197,29 @@ export default function StudentsClient() {
     setBusy(false);
 
     if (!response.ok) {
-      setError(payload.error ?? "Unable to delete student.");
+      setError(payload.error ?? "Unable to mark student inactive.");
       return;
     }
 
     await loadStudents(token);
   }
 
-  function exportCsv() {
-    const header = ["School", "First name", "Last name", "Date of birth", "Gender", "Race", "Rank", "Status"];
-    const lines = students.map((student) =>
+  async function exportCsv() {
+    setBusy(true);
+    setError("");
+    try {
+      const query = new URLSearchParams(appliedQuery);
+      query.set("page_size", "100");
+      const matchingStudents: Student[] = [];
+      for (let page = 1; ; page += 1) {
+        query.set("page", String(page));
+        const response = await fetch(`/api/students?${query}`, { headers: { Authorization: `Bearer ${token}` } });
+        const payload = await response.json();
+        if (!response.ok) throw new Error(payload.error ?? "Unable to export students.");
+        matchingStudents.push(...payload.students);
+        if (!payload.pagination?.has_more) break;
+      }
+    const lines = matchingStudents.map((student) =>
       [
         student.schools?.name ?? "",
         student.first_name,
@@ -211,15 +229,24 @@ export default function StudentsClient() {
         student.race ?? "",
         student.belt_rank ?? "",
         student.membership_status,
-      ].map((value) => `"${String(value).replaceAll('"', '""')}"`).join(","),
+      ].map((value) => {
+        const text = String(value);
+        const safe = /^\s*[=+\-@]|^[\t\r\n]/.test(text) ? "'" + text : text;
+        return `"${safe.replaceAll('"', '""')}"`;
+      }).join(","),
     );
-    const csv = [header.join(","), ...lines].join("\n");
+    const csv = [studentCsvHeaders.join(","), ...lines].join("\n");
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
     const link = document.createElement("a");
     link.href = url;
     link.download = "students.csv";
     link.click();
     URL.revokeObjectURL(url);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Unable to export students.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   function resetFilters() {
@@ -230,22 +257,54 @@ export default function StudentsClient() {
 
   async function importCsv(file: File | null) {
     if (!file) return;
+    setImportReport([]);
     setBusy(true);
     setError("");
 
-    const text = await file.text();
-    const rows = text.split(/\r?\n/).map((line) => line.split(",").map((value) => value.replace(/^"|"$/g, "").replaceAll('""', '"'))).filter((row) => row.length > 1);
-    const [, ...dataRows] = rows;
-    const defaultSchoolId = filters.school_id || schools[0]?.id || form.school_id;
-
-    for (const row of dataRows) {
+    try {
+    if (file.size > 1024 * 1024) throw new Error("Choose a CSV under 1 MB.");
+    const dataRows = parseStudentCsv(await file.text());
+    const targetSchool = schools[0];
+    if (!targetSchool || !dataRows.length) throw new Error("Select a school and a CSV containing students.");
+    const existing = new Set<string>();
+    const studentKey = (first: string, last: string, dob: string) => JSON.stringify([first.toLowerCase(), last.toLowerCase(), dob]);
+    for (let page = 1; ; page += 1) {
+      const response = await fetch(`/api/students?school_id=${targetSchool.id}&page_size=100&page=${page}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const payload = await response.json();
+      if (!response.ok) throw new Error("Unable to check existing student records.");
+      for (const student of payload.students as Student[]) {
+        existing.add(studentKey(student.first_name, student.last_name, student.date_of_birth ?? ""));
+      }
+      if (!payload.pagination?.has_more) break;
+    }
+    const issues: string[] = [];
+    const candidates = dataRows.flatMap((row, index) => {
       const [schoolName, firstName, lastName, dateOfBirth, gender, race, rank, status] = row;
-      const matchedSchool = schools.find((school) => school.name.toLowerCase() === String(schoolName ?? "").trim().toLowerCase());
-      await fetch("/api/students", {
+      const record = index + 1;
+      if (row.length !== studentCsvHeaders.length || !firstName || !lastName || !gender ||
+        (schoolName && schoolName.toLowerCase() !== targetSchool.name.toLowerCase())) {
+        issues.push(`Record ${record}: check the school name and required fields.`);
+        return [];
+      }
+      const key = studentKey(firstName, lastName, dateOfBirth);
+      if (existing.has(key)) {
+        issues.push(`Record ${record}: possible duplicate.`);
+        return [];
+      }
+      existing.add(key);
+      return [{ record, firstName, lastName, dateOfBirth, gender, race, rank, status }];
+    });
+    if (candidates.length && !window.confirm(`Import ${candidates.length} students into ${targetSchool.name}? ${issues.length} records will be skipped.`)) return;
+    let imported = 0;
+    for (const { record, firstName, lastName, dateOfBirth, gender, race, rank, status } of candidates) {
+      try {
+      const response = await fetch("/api/students", {
         method: "POST",
         headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
         body: JSON.stringify({
-          school_id: matchedSchool?.id || defaultSchoolId,
+          school_id: targetSchool.id,
           first_name: firstName,
           last_name: lastName,
           date_of_birth: dateOfBirth,
@@ -255,10 +314,19 @@ export default function StudentsClient() {
           membership_status: status || "active",
         }),
       });
+      if (response.ok) imported += 1;
+      else issues.push(`Record ${record}: ${(await response.json()).error ?? "Could not save."}`);
+      } catch {
+        issues.push(`Record ${record}: connection interrupted. Check the student list before retrying.`);
+      }
     }
-
-    setBusy(false);
     await loadStudents(token);
+    setImportReport([`Imported ${imported} of ${dataRows.length} records.`, ...issues]);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Unable to import students.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -275,7 +343,12 @@ export default function StudentsClient() {
           <SignOutButton />
         </div>
       </header>
+      {canManageStudents ? <SchoolNavigation /> : null}
       {error ? <section className="content-shell"><p className="form-error">{error}</p></section> : null}
+      {importReport.length > 0 ? <section className="content-shell" aria-live="polite">
+        <p>{importReport[0]}</p>
+        {importReport.length > 1 ? <ul>{importReport.slice(1).map((issue) => <li key={issue}>{issue}</li>)}</ul> : null}
+      </section> : null}
 
       <section className={canManageStudents ? "admin-workspace" : "content-shell"}>
         {canManageStudents ? (
@@ -370,7 +443,7 @@ export default function StudentsClient() {
               <button className="secondary-button compact" onClick={resetFilters} type="button">Clear</button>
             </div>
             <div className="row-actions">
-              <button className="secondary-button compact" onClick={exportCsv} type="button">Export CSV</button>
+              <button className="secondary-button compact" disabled={busy || !appliedQuery} onClick={exportCsv} type="button">Export matching students</button>
               {canManageStudents ? <a className="secondary-button compact" download href="/sample-students-import.csv">Download sample CSV</a> : null}
               {canManageStudents ? <label className="secondary-button compact">Import CSV<input accept=".csv" style={{ display: "none" }} type="file" onChange={(event) => importCsv(event.target.files?.[0] ?? null)} /></label> : null}
             </div>
@@ -404,9 +477,11 @@ export default function StudentsClient() {
                   <button className="secondary-button compact" onClick={() => editStudent(student)} type="button">
                     Edit
                   </button>
-                  <button className="danger-button compact" disabled={busy} onClick={() => deleteStudent(student.id)} type="button">
-                    Delete
-                  </button>
+                  {student.membership_status === "active" ? (
+                    <button className="secondary-button compact" disabled={busy} onClick={() => deactivateStudent(student.id)} type="button">
+                      Mark inactive
+                    </button>
+                  ) : null}
                 </div>
                 ) : null}
               </article>

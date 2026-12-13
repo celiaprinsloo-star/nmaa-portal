@@ -2240,3 +2240,44 @@ label {
   font-size: 14px;
 }
 
+.dashboard-calendar {
+  width: min(1180px, 100%);
+  margin: 0 auto 22px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 360px);
+  gap: 18px;
+  align-items: start;
+}
+
+.school-navigation {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin: 0 auto 18px;
+  width: min(1180px, 100%);
+  border-bottom: 1px solid var(--line, #d5deea);
+  padding-bottom: 8px;
+}
+
+.school-navigation a {
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-weight: 600;
+  color: #25444a;
+}
+
+.school-navigation a:hover,
+.school-navigation a[aria-current="page"] {
+  color: #07534d;
+  background: #e3f3ef;
+}
+
+.status-pill.status-approved { color: #166534; background: #dcfce7; }
+.status-pill.status-expiring { color: #854d0e; background: #fef3c7; }
+.status-pill.status-rejected { color: #991b1b; background: #fee2e2; }
+
+@media (max-width: 900px) {
+  .dashboard-calendar {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

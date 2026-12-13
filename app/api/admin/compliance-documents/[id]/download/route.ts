@@ -16,7 +16,7 @@ export async function GET(request: Request, context: DownloadRouteContext) {
   const supabase = createSupabaseAdminClient();
   const { data: document, error } = await supabase
     .from("compliance_documents")
-    .select("id,storage_path,file_name")
+    .select("id,school_id,storage_path,file_name")
     .eq("id", id)
     .single();
 
@@ -24,7 +24,7 @@ export async function GET(request: Request, context: DownloadRouteContext) {
     return Response.json({ error: "Compliance document not found." }, { status: 404 });
   }
 
-  if (!document.storage_path) {
+  if (!document.school_id || !document.storage_path?.startsWith(`${document.school_id}/`)) {
     return Response.json({ error: "This compliance record does not have an uploaded file." }, { status: 400 });
   }
 
