@@ -49,6 +49,7 @@ export default function StudentsClient() {
   const [form, setForm] = useState(emptyStudent);
   const [selectedSchoolName, setSelectedSchoolName] = useState("");
   const [canManageStudents, setCanManageStudents] = useState(false);
+  const [canPrintCards, setCanPrintCards] = useState(false);
   const [canViewRace, setCanViewRace] = useState(false);
   const [filters, setFilters] = useState({
     search: "",
@@ -103,6 +104,7 @@ export default function StudentsClient() {
       setFilters((current) => ({ ...current, age_group: requestedAgeGroup }));
     }
     setCanManageStudents(Boolean(payload.can_manage_students));
+    setCanPrintCards(payload.can_print_student_cards === true);
     setCanViewRace(payload.can_view_race === true);
     setPagination(payload.pagination ?? { page, page_size: 25, total: payload.students.length, has_more: false });
     setForm((current) => ({
@@ -497,22 +499,24 @@ export default function StudentsClient() {
                     <div><dt>Status</dt><dd>{student.membership_status}</dd></div>
                   </dl>
                 </div>
-                {canManageStudents ? (
-                <div className="row-actions">
-                  <button className="secondary-button compact" onClick={() => editStudent(student)} type="button">
-                    Edit
-                  </button>
-                  {student.membership_status === "active" ? (
-                    <>
+                {canManageStudents || (canPrintCards && student.membership_status === "active") ? (
+                  <div className="row-actions">
+                    {canManageStudents ? (
+                      <button className="secondary-button compact" onClick={() => editStudent(student)} type="button">
+                        Edit
+                      </button>
+                    ) : null}
+                    {canPrintCards && student.membership_status === "active" ? (
                       <button className="secondary-button compact" disabled={loadingCard} onClick={() => openStudentCard(student.id)} type="button">
                         Student card
                       </button>
+                    ) : null}
+                    {canManageStudents && student.membership_status === "active" ? (
                       <button className="secondary-button compact" disabled={busy} onClick={() => deactivateStudent(student.id)} type="button">
                         Mark inactive
                       </button>
-                    </>
-                  ) : null}
-                </div>
+                    ) : null}
+                  </div>
                 ) : null}
               </article>
             ))

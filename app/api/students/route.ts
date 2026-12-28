@@ -148,6 +148,8 @@ export async function GET(request: Request) {
     profile_role: user.profile.role,
     can_view_race: canViewRace,
     can_manage_students: user.profile.role === "school_owner",
+    can_print_student_cards: user.profile.role === "super_admin" ||
+      (user.profile.role === "school_owner" && Boolean(user.profile.school_id)),
   });
 }
 

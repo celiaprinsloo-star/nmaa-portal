@@ -4,8 +4,9 @@ import { createSupabaseAdminClient } from "@/lib/supabaseAdmin";
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { user, response } = await requireApprovedUser(request);
   if (!user) return response;
-  if (user.profile.role !== "school_owner" || !user.profile.school_id) {
-    return Response.json({ error: "Only linked school owners can print student cards." }, { status: 403 });
+  const isSuperAdmin = user.profile.role === "super_admin";
+  if (!isSuperAdmin && (user.profile.role !== "school_owner" || !user.profile.school_id)) {
+    return Response.json({ error: "Only super admins and linked school owners can print student cards." }, { status: 403 });
   }
 
   const { id } = await params;
@@ -13,10 +14,12 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
     return Response.json({ error: "Student card not found." }, { status: 404 });
   }
   const supabase = createSupabaseAdminClient();
-  const { data, error } = await supabase.from("students")
+  const query = supabase.from("students")
     .select("first_name,last_name,membership_number,schools(name)")
-    .eq("id", id).eq("school_id", user.profile.school_id)
-    .eq("membership_status", "active").maybeSingle();
+    .eq("id", id)
+    .eq("membership_status", "active");
+  if (!isSuperAdmin) query.eq("school_id", user.profile.school_id);
+  const { data, error } = await query.maybeSingle();
   if (error) return Response.json({ error: "Unable to load the student card." }, { status: 500 });
   if (!data) return Response.json({ error: "Student card not found." }, { status: 404 });
 
