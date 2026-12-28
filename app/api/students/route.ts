@@ -2,6 +2,7 @@ import { getAllowedSchoolIds, requireApprovedUser } from "@/lib/server/access";
 import { logAuditEvent } from "@/lib/server/audit";
 import { paginationFromUrl, paginationPayload } from "@/lib/server/pagination";
 import { createSupabaseAdminClient } from "@/lib/supabaseAdmin";
+import { hasAdminAccess } from "@/lib/server/auth";
 
 function cleanStudentBody(body: Record<string, unknown> | null) {
   return {
@@ -61,6 +62,13 @@ export async function GET(request: Request) {
   const status = url.searchParams.get("status")?.trim();
   const gender = url.searchParams.get("gender")?.trim();
   const race = url.searchParams.get("race")?.trim();
+  const canViewRace = hasAdminAccess(user.profile.role) || user.profile.role === "school_owner";
+  if (race && !canViewRace) {
+    return Response.json({ error: "Race filtering is unavailable for this role." }, { status: 403 });
+  }
+  if (search && /[,()"\\]/.test(search)) {
+    return Response.json({ error: "Search names without commas, parentheses, quotes or backslashes." }, { status: 400 });
+  }
   const rank = url.searchParams.get("rank")?.trim();
   const ageGroup = url.searchParams.get("age_group")?.trim();
   const { page, pageSize, from, to } = paginationFromUrl(request.url);
@@ -86,7 +94,10 @@ export async function GET(request: Request) {
 
   const studentsQuery = supabase
     .from("students")
-    .select("id,school_id,instructor_id,first_name,last_name,date_of_birth,gender,race,belt_rank,membership_status,schools(name)", { count: "exact" })
+    .select(canViewRace
+      ? "id,school_id,instructor_id,first_name,last_name,date_of_birth,gender,race,belt_rank,membership_status,schools(name)"
+      : "id,school_id,instructor_id,first_name,last_name,date_of_birth,gender,belt_rank,membership_status,schools(name)",
+    { count: "exact" })
     .order("last_name").order("id");
 
   const filteredSchoolIds = requestedSchoolId ? schoolIds.filter((schoolId) => schoolId === requestedSchoolId) : schoolIds;
@@ -105,7 +116,9 @@ export async function GET(request: Request) {
   if (race) studentsQuery.eq("race", race);
   if (rank) studentsQuery.eq("belt_rank", rank);
 
-  const [studentsResult, schoolsResult] = await Promise.all([studentsQuery.range(ageGroup ? 0 : from, ageGroup ? 99 : to), schoolsQuery]);
+  const readStudents = (start: number, end: number) => studentsQuery.range(start, end)
+    .overrideTypes<{ date_of_birth: string | null }[], { merge: false }>();
+  const [studentsResult, schoolsResult] = await Promise.all([readStudents(ageGroup ? 0 : from, ageGroup ? 99 : to), schoolsQuery]);
 
   if (studentsResult.error) {
     return Response.json({ error: studentsResult.error.message }, { status: 400 });
@@ -118,7 +131,7 @@ export async function GET(request: Request) {
   const rows = studentsResult.data;
   if (ageGroup) {
     for (let offset = rows.length; offset < (studentsResult.count ?? 0);) {
-      const result = await studentsQuery.range(offset, offset + 99);
+      const result = await readStudents(offset, offset + 99);
       if (result.error) return Response.json({ error: result.error.message }, { status: 400 });
       if (!result.data.length) break;
       rows.push(...result.data);
@@ -133,6 +146,7 @@ export async function GET(request: Request) {
     schools: schoolsResult.data,
     pagination: paginationPayload(page, pageSize, ageGroup ? filteredStudents.length : studentsResult.count),
     profile_role: user.profile.role,
+    can_view_race: canViewRace,
     can_manage_students: user.profile.role === "school_owner",
   });
 }

@@ -48,6 +48,7 @@ export default function StudentsClient() {
   const [form, setForm] = useState(emptyStudent);
   const [selectedSchoolName, setSelectedSchoolName] = useState("");
   const [canManageStudents, setCanManageStudents] = useState(false);
+  const [canViewRace, setCanViewRace] = useState(false);
   const [filters, setFilters] = useState({
     search: "",
     school_id: "",
@@ -99,6 +100,7 @@ export default function StudentsClient() {
       setFilters((current) => ({ ...current, age_group: requestedAgeGroup }));
     }
     setCanManageStudents(Boolean(payload.can_manage_students));
+    setCanViewRace(payload.can_view_race === true);
     setPagination(payload.pagination ?? { page, page_size: 25, total: payload.students.length, has_more: false });
     setForm((current) => ({
       ...current,
@@ -211,12 +213,14 @@ export default function StudentsClient() {
       const query = new URLSearchParams(appliedQuery);
       query.set("page_size", "100");
       const matchingStudents: Student[] = [];
+      let includeRace = canViewRace;
       for (let page = 1; ; page += 1) {
         query.set("page", String(page));
         const response = await fetch(`/api/students?${query}`, { headers: { Authorization: `Bearer ${token}` } });
         const payload = await response.json();
         if (!response.ok) throw new Error(payload.error ?? "Unable to export students.");
         matchingStudents.push(...payload.students);
+        includeRace &&= payload.can_view_race === true;
         if (!payload.pagination?.has_more) break;
       }
     const lines = matchingStudents.map((student) =>
@@ -226,7 +230,7 @@ export default function StudentsClient() {
         student.last_name,
         student.date_of_birth ?? "",
         student.gender ?? "",
-        student.race ?? "",
+        ...(includeRace ? [student.race ?? ""] : []),
         student.belt_rank ?? "",
         student.membership_status,
       ].map((value) => {
@@ -235,7 +239,8 @@ export default function StudentsClient() {
         return `"${safe.replaceAll('"', '""')}"`;
       }).join(","),
     );
-    const csv = [studentCsvHeaders.join(","), ...lines].join("\n");
+    const headers = studentCsvHeaders.filter((header) => includeRace || header !== "Race");
+    const csv = [headers.join(","), ...lines].join("\n");
     const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
     const link = document.createElement("a");
     link.href = url;
@@ -434,7 +439,7 @@ export default function StudentsClient() {
           ) : null}
           <label>Status<select value={filters.status} onChange={(event) => updateFilter("status", event.target.value)}><option value="">All statuses</option><option value="active">active</option><option value="pending">pending</option><option value="inactive">inactive</option><option value="cancelled">cancelled</option></select></label>
           <label>Gender<select value={filters.gender} onChange={(event) => updateFilter("gender", event.target.value)}><option value="">All genders</option><option value="male">Male</option><option value="female">Female</option><option value="other">Other</option></select></label>
-          <label>Race<select value={filters.race} onChange={(event) => updateFilter("race", event.target.value)}><option value="">All race groups</option><option value="White">White</option><option value="Black">Black</option><option value="Coloured">Coloured</option><option value="Indian">Indian</option><option value="Asian">Asian</option><option value="Other">Other</option></select></label>
+          {canViewRace ? <label>Race<select value={filters.race} onChange={(event) => updateFilter("race", event.target.value)}><option value="">All race groups</option><option value="White">White</option><option value="Black">Black</option><option value="Coloured">Coloured</option><option value="Indian">Indian</option><option value="Asian">Asian</option><option value="Other">Other</option></select></label> : null}
           <label>Rank<select value={filters.rank} onChange={(event) => updateFilter("rank", event.target.value)}><option value="">All ranks</option>{beltRanks.map((rank) => <option key={rank} value={rank}>{rank}</option>)}</select></label>
           <label>Age group<select value={filters.age_group} onChange={(event) => updateFilter("age_group", event.target.value)}><option value="">All age groups</option><option value="little_dragons">Little Dragons 4-6</option><option value="karate_kids">Karate Kids 7-12</option><option value="teens_adults">Teens and Adults 13+</option><option value="not_grouped">No DOB / under 4</option></select></label>
           <div className="student-actions">
@@ -468,7 +473,7 @@ export default function StudentsClient() {
                     <div><dt>School</dt><dd>{student.schools?.name ?? "No school"}</dd></div>
                     <div><dt>Rank</dt><dd>{student.belt_rank ?? "No rank"}</dd></div>
                     <div><dt>Gender</dt><dd>{student.gender ?? "Not recorded"}</dd></div>
-                    <div><dt>Race</dt><dd>{student.race ?? "Not recorded"}</dd></div>
+                    {canViewRace ? <div><dt>Race</dt><dd>{student.race ?? "Not recorded"}</dd></div> : null}
                     <div><dt>Status</dt><dd>{student.membership_status}</dd></div>
                   </dl>
                 </div>
