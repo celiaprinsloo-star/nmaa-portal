@@ -12,7 +12,8 @@ export function normalizeWarinHariStudent(value: unknown) {
   const updated_at = string("updated_at");
   const status = string("status");
   const dob = string("date_of_birth");
-  if (!id || !first_name || !last_name) throw new WarinHariFeedError("A WarinHari student is missing an ID or name.");
+  const missing = [!id && "student ID", !first_name && "first name", !last_name && "surname"].filter(Boolean);
+  if (missing.length) throw new WarinHariFeedError(`Missing or invalid: ${missing.join(", ")}.`);
   if (!statuses.has(status)) throw new WarinHariFeedError("WarinHari returned an unsupported membership status.");
   if (!updated_at.endsWith("Z") || !Number.isFinite(Date.parse(updated_at))) {
     throw new WarinHariFeedError("WarinHari returned an invalid update timestamp.");
@@ -38,6 +39,8 @@ export async function readWarinHariFeed(token: string, request = fetch) {
   const students = new Map<string, ReturnType<typeof normalizeWarinHariStudent>>();
   const cursors = new Set<string>();
   let skipped = 0;
+  const issues: { id: string | null; row: number; reason: string }[] = [];
+  let rowNumber = 0;
   let repeatedIds = 0;
   let cursor = "";
   for (let page = 0; page < 100; page += 1) {
@@ -53,19 +56,25 @@ export async function readWarinHariFeed(token: string, request = fetch) {
     if (!Array.isArray(payload?.data) || payload.data.length > 500 ||
         typeof payload.pagination?.has_more !== "boolean") throw new WarinHariFeedError("WarinHari returned an unexpected page format.");
     for (const row of payload.data) {
+      rowNumber += 1;
       let student;
       try {
         student = normalizeWarinHariStudent(row);
       } catch (error) {
         if (!(error instanceof WarinHariFeedError)) throw error;
         skipped += 1;
+        if (issues.length < 100) issues.push({
+          id: typeof row?.id === "string" ? row.id.trim().slice(0, 120) || null : null,
+          row: rowNumber,
+          reason: error.message,
+        });
         continue;
       }
       const previous = students.get(student.id);
       if (previous) repeatedIds += 1;
       if (!previous || Date.parse(previous.updated_at) < Date.parse(student.updated_at)) students.set(student.id, student);
     }
-    if (!payload.pagination.has_more) return { students: [...students.values()], skipped, repeatedIds };
+    if (!payload.pagination.has_more) return { students: [...students.values()], skipped, repeatedIds, issues };
     cursor = payload.pagination.next_cursor;
     if (typeof cursor !== "string" || !cursor || cursors.has(cursor)) throw new WarinHariFeedError("Invalid WarinHari pagination cursor.");
     cursors.add(cursor);
