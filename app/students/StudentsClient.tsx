@@ -8,6 +8,7 @@ import { createSupabaseBrowserClient } from "@/lib/supabaseClient";
 import type { School, Student } from "@/lib/types";
 import { parseStudentCsv, studentCsvHeaders } from "@/lib/studentCsv";
 import SchoolNavigation from "@/app/components/SchoolNavigation";
+import StudentCard, { type StudentCardDetails } from "./StudentCard";
 
 const beltRanks = [
   "White",
@@ -61,6 +62,8 @@ export default function StudentsClient() {
   const [pagination, setPagination] = useState({ page: 1, page_size: 25, total: 0, has_more: false });
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [card, setCard] = useState<StudentCardDetails | null>(null);
+  const [loadingCard, setLoadingCard] = useState(false);
   const studentFormRef = useRef<HTMLFormElement | null>(null);
   const [appliedQuery, setAppliedQuery] = useState("");
   const [importReport, setImportReport] = useState<string[]>([]);
@@ -204,6 +207,23 @@ export default function StudentsClient() {
     }
 
     await loadStudents(token);
+  }
+
+  async function openStudentCard(studentId: string) {
+    setLoadingCard(true);
+    setError("");
+    try {
+      const response = await fetch(`/api/students/${studentId}/card`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error ?? "Unable to load the student card.");
+      setCard(payload);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Unable to load the student card.");
+    } finally {
+      setLoadingCard(false);
+    }
   }
 
   async function exportCsv() {
@@ -483,9 +503,14 @@ export default function StudentsClient() {
                     Edit
                   </button>
                   {student.membership_status === "active" ? (
-                    <button className="secondary-button compact" disabled={busy} onClick={() => deactivateStudent(student.id)} type="button">
-                      Mark inactive
-                    </button>
+                    <>
+                      <button className="secondary-button compact" disabled={loadingCard} onClick={() => openStudentCard(student.id)} type="button">
+                        Student card
+                      </button>
+                      <button className="secondary-button compact" disabled={busy} onClick={() => deactivateStudent(student.id)} type="button">
+                        Mark inactive
+                      </button>
+                    </>
                   ) : null}
                 </div>
                 ) : null}
@@ -499,6 +524,7 @@ export default function StudentsClient() {
           </section>
         ) : null}
       </section>
+      {card ? <StudentCard card={card} onClose={() => setCard(null)} /> : null}
     </main>
   );
 }
