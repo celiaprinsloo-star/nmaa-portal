@@ -312,6 +312,7 @@ export default function SchoolsClient() {
           <p className="muted">Quickly review school status, student stats, and compliance health.</p>
         </div>
         <div className="row-actions">
+          <Link className="secondary-button compact" href="/admin/warinhari-students">WarinHari student sync</Link>
           <Link className="secondary-button compact" href="/dashboard">Dashboard</Link>
           <SignOutButton />
         </div>
