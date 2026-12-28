@@ -38,8 +38,10 @@ export default function WarinHariSync() {
       setRows(payload.rows);
       setRevision(payload.revision);
       setSelected([]);
-      setPreviewReady(!apply);
-      setMessage(apply ? "Sync complete." : `Previewed ${payload.rows.length} students.`);
+      setPreviewReady(!apply && payload.skipped === 0);
+      setMessage(apply ? "Sync complete." :
+        `Previewed ${payload.rows.length} students. Skipped invalid records: ${payload.skipped}. Repeated ID rows: ${payload.repeatedIds}.` +
+        (payload.skipped ? " Import is blocked until the skipped records are corrected." : ""));
     } catch (error) {
       setError(error instanceof Error ? error.message : "Sync could not complete.");
     } finally {

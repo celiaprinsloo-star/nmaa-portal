@@ -37,6 +37,8 @@ export function normalizeWarinHariStudent(value: unknown) {
 export async function readWarinHariFeed(token: string, request = fetch) {
   const students = new Map<string, ReturnType<typeof normalizeWarinHariStudent>>();
   const cursors = new Set<string>();
+  let skipped = 0;
+  let repeatedIds = 0;
   let cursor = "";
   for (let page = 0; page < 100; page += 1) {
     const url = new URL("https://api.warinhari.online/external/v1/students");
@@ -51,11 +53,19 @@ export async function readWarinHariFeed(token: string, request = fetch) {
     if (!Array.isArray(payload?.data) || payload.data.length > 500 ||
         typeof payload.pagination?.has_more !== "boolean") throw new WarinHariFeedError("WarinHari returned an unexpected page format.");
     for (const row of payload.data) {
-      const student = normalizeWarinHariStudent(row);
+      let student;
+      try {
+        student = normalizeWarinHariStudent(row);
+      } catch (error) {
+        if (!(error instanceof WarinHariFeedError)) throw error;
+        skipped += 1;
+        continue;
+      }
       const previous = students.get(student.id);
+      if (previous) repeatedIds += 1;
       if (!previous || Date.parse(previous.updated_at) < Date.parse(student.updated_at)) students.set(student.id, student);
     }
-    if (!payload.pagination.has_more) return [...students.values()];
+    if (!payload.pagination.has_more) return { students: [...students.values()], skipped, repeatedIds };
     cursor = payload.pagination.next_cursor;
     if (typeof cursor !== "string" || !cursor || cursors.has(cursor)) throw new WarinHariFeedError("Invalid WarinHari pagination cursor.");
     cursors.add(cursor);

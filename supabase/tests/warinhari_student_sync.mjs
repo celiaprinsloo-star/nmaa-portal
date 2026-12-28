@@ -15,15 +15,17 @@ const fictional = {
 
 try {
   const calls = [];
-  const feed = await readWarinHariFeed("fictional-key", async (url) => {
+  const { students: feed, skipped, repeatedIds } = await readWarinHariFeed("fictional-key", async (url) => {
     calls.push(url.searchParams.get("cursor"));
     return Response.json({
-      data: [fictional],
+      data: calls.length === 1 ? [fictional, { ...fictional, first_name: "" }] : [fictional],
       pagination: { has_more: calls.length === 1, next_cursor: "second" },
     });
   });
   assert.deepEqual(calls, [null, "second"]);
   assert.equal(feed.length, 1);
+  assert.equal(skipped, 1);
+  assert.equal(repeatedIds, 1);
   assert.equal(feed[0].belt_rank, "Black 1st Deg");
   assert.equal(feed[0].race, "Asian");
   assert(!Object.hasOwn(feed[0], "school_id"));
