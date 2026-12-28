@@ -1,6 +1,6 @@
 import { requireAdmin } from "@/lib/server/requireAdmin";
 import { createSupabaseAdminClient } from "@/lib/supabaseAdmin";
-import { readWarinHariFeed } from "@/lib/warinhariFeed";
+import { readWarinHariFeed, WarinHariFeedError } from "@/lib/warinhariFeed";
 import { createHash } from "node:crypto";
 
 export async function POST(request: Request) {
@@ -30,8 +30,7 @@ export async function POST(request: Request) {
     }
     return Response.json({ rows: data, revision }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
-    const message = error instanceof Error && /^WarinHari returned HTTP \d+\./.test(error.message)
-      ? error.message : "Could not verify the WarinHari feed. No students were updated.";
-    return Response.json({ error: message }, { status: 502 });
+    const message = error instanceof WarinHariFeedError ? error.message : "Could not verify the WarinHari feed.";
+    return Response.json({ error: `${message} No students were updated.` }, { status: 502 });
   }
 }

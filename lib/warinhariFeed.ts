@@ -1,8 +1,9 @@
 const races = new Set(["White", "Black", "Coloured", "Indian", "Asian", "Other"]);
 const statuses = new Set(["active", "inactive", "cancelled"]);
+export class WarinHariFeedError extends Error {}
 
 export function normalizeWarinHariStudent(value: unknown) {
-  if (!value || typeof value !== "object") throw new Error("Invalid student feed record.");
+  if (!value || typeof value !== "object") throw new WarinHariFeedError("WarinHari returned an invalid student record.");
   const row = value as Record<string, unknown>;
   const string = (key: string) => typeof row[key] === "string" ? row[key].trim() : "";
   const id = string("id");
@@ -11,14 +12,17 @@ export function normalizeWarinHariStudent(value: unknown) {
   const updated_at = string("updated_at");
   const status = string("status");
   const dob = string("date_of_birth");
-  if (!id || !first_name || !last_name || !statuses.has(status) ||
-      !updated_at.endsWith("Z") || !Number.isFinite(Date.parse(updated_at)) ||
-      (dob && (!/^\d{4}-\d{2}-\d{2}$/.test(dob) || !Number.isFinite(Date.parse(dob)) ||
-        new Date(dob).toISOString().slice(0, 10) !== dob))) {
-    throw new Error("Invalid student feed record.");
+  if (!id || !first_name || !last_name) throw new WarinHariFeedError("A WarinHari student is missing an ID or name.");
+  if (!statuses.has(status)) throw new WarinHariFeedError("WarinHari returned an unsupported membership status.");
+  if (!updated_at.endsWith("Z") || !Number.isFinite(Date.parse(updated_at))) {
+    throw new WarinHariFeedError("WarinHari returned an invalid update timestamp.");
+  }
+  if (dob && (!/^\d{4}-\d{2}-\d{2}$/.test(dob) || !Number.isFinite(Date.parse(dob)) ||
+    new Date(dob).toISOString().slice(0, 10) !== dob)) {
+    throw new WarinHariFeedError("WarinHari returned an invalid date of birth.");
   }
   const race = string("race");
-  if (race && !races.has(race)) throw new Error("Unexpected race category in student feed.");
+  if (race && !races.has(race)) throw new WarinHariFeedError("WarinHari returned an unsupported race category.");
   const rank = string("belt_rank");
   const degree = /^BLACK_([1-9])DBB$/.exec(rank);
   const ordinal = degree ? ["", "1st", "2nd", "3rd"][Number(degree[1])] ?? degree[1] + "th" : "";
@@ -41,11 +45,11 @@ export async function readWarinHariFeed(token: string, request = fetch) {
     const response = await request(url, {
       headers: { Authorization: `Bearer ${token}` },
       cache: "no-store", redirect: "error", signal: AbortSignal.timeout(8000),
-    });
-    if (!response.ok) throw new Error(`WarinHari returned HTTP ${response.status}. No students were updated.`);
-    const payload = await response.json();
+    }).catch(() => { throw new WarinHariFeedError("The portal could not connect to WarinHari within the request limit."); });
+    if (!response.ok) throw new WarinHariFeedError(`WarinHari returned HTTP ${response.status}.`);
+    const payload = await response.json().catch(() => { throw new WarinHariFeedError("WarinHari returned invalid JSON."); });
     if (!Array.isArray(payload?.data) || payload.data.length > 500 ||
-        typeof payload.pagination?.has_more !== "boolean") throw new Error("Invalid WarinHari page.");
+        typeof payload.pagination?.has_more !== "boolean") throw new WarinHariFeedError("WarinHari returned an unexpected page format.");
     for (const row of payload.data) {
       const student = normalizeWarinHariStudent(row);
       const previous = students.get(student.id);
@@ -53,8 +57,8 @@ export async function readWarinHariFeed(token: string, request = fetch) {
     }
     if (!payload.pagination.has_more) return [...students.values()];
     cursor = payload.pagination.next_cursor;
-    if (typeof cursor !== "string" || !cursor || cursors.has(cursor)) throw new Error("Invalid WarinHari pagination cursor.");
+    if (typeof cursor !== "string" || !cursor || cursors.has(cursor)) throw new WarinHariFeedError("Invalid WarinHari pagination cursor.");
     cursors.add(cursor);
   }
-  throw new Error("WarinHari feed exceeded the page limit.");
+  throw new WarinHariFeedError("WarinHari feed exceeded the page limit.");
 }
